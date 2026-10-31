@@ -2565,6 +2565,13 @@ punctuation (e.g. \" \\t\\n,.;:\") for finer, sentence-like movement.")
 
     (defvar my-theme--record-timer nil)
 
+    (defvar my-theme-ignored-themes '(user my-theme-overrides)
+      "Helper themes that are layered on top of a theme rather than chosen.")
+
+    (defun my-theme-current ()
+      "Return the chosen theme with the highest precedence, ignoring helper themes."
+      (seq-find (lambda (th) (not (memq th my-theme-ignored-themes))) custom-enabled-themes))
+
     (defun my-theme--record-current ()
       "Record the active theme, or retry later while a minibuffer is open."
       (if (active-minibuffer-window)
@@ -2572,7 +2579,7 @@ punctuation (e.g. \" \\t\\n,.;:\") for finer, sentence-like movement.")
           (setq my-theme--record-timer
                 (run-at-time my-theme-record-delay nil #'my-theme--record-current))
         (setq my-theme--record-timer nil)
-        (let* ((theme (car custom-enabled-themes))
+        (let* ((theme (my-theme-current))
                (usage (and theme (my-usage-add my-theme-history theme))))
           (when (and usage (not (eq usage my-theme-history)))
             (setq my-theme-history usage)
@@ -2606,12 +2613,168 @@ punctuation (e.g. \" \\t\\n,.;:\") for finer, sentence-like movement.")
                         ("Favorites" . ,(funcall names my-favorite-themes))
                         ("All themes" . ,(funcall names (sort (copy-sequence available) #'string<))))
                       (mapcar (lambda (c) (cons (symbol-name (car c)) (cdr c))) counts)
-                      (and (car custom-enabled-themes) (symbol-name (car custom-enabled-themes))))))
+                      (and (my-theme-current) (symbol-name (my-theme-current))))))
         (mapc #'disable-theme custom-enabled-themes)
         (load-theme (intern choice) t)))
 
     (defalias 'my-theme-looper-pick #'my-theme-pick)
     (global-set-key (kbd "C-z T") #'my-theme-pick)
+    #+end_src
+
+*** Theme overrides: per-theme face fixes
+
+    Many themes are almost right, except for an invisible cursor, a forgotten tab-line face and so on.
+    ~my-theme-overrides-mode~ keeps such fixes per theme, in [[file:theme-overrides/]], one file per theme:
+
+    - =theme-overrides/<theme>.eld= is applied when that theme is enabled, and only then;
+    - =theme-overrides/_all.eld= is applied whatever theme is enabled; per-theme entries win over it.
+
+    A file holds a list of =(FACE SPEC)= entries, as in ~custom-theme-set-faces~:
+
+    #+begin_example
+    ((cursor ((t (:background "#ff5f5f"))))
+     (tab-line ((t (:background "#1b2b34")))))
+    #+end_example
+
+    The fixes live in a helper theme, ~my-theme-overrides~, that is rebuilt and put on top after every theme switch,
+    whatever command made it (~enable-theme-functions~ / ~disable-theme-functions~). Being a theme, it is removed
+    cleanly when switching to a theme that has no fixes. Faces saved in Customize, by contrast, go into the ~user~
+    theme and follow every theme.
+
+    Workflow:
+
+    1. [@1]  Change faces with =M-x customize-face= and press *Apply* (not /Apply and Save/).
+    2. [@2]  =C-z c o= (~my-theme-overrides-save~) moves every face applied this session into the file of the current
+       theme and drops the session customization. With =C-u= the faces go to =_all.eld=.
+    3. [@3]  =C-z c O= (~my-theme-overrides-edit~) opens the file of the current theme (=C-u= for =_all.eld=); saving
+       the buffer re-applies it.
+
+    =M-x my-theme-overrides-mode= toggles the fixes off and on, to see a theme as its author made it.
+
+    #+begin_src emacs-lisp
+    (defvar my-theme-overrides-directory (locate-user-emacs-file "theme-overrides/")
+      "Directory with per-theme face overrides, see `my-theme-overrides-mode'.")
+
+    (defvar my-theme-overrides-all '_all
+      "Pseudo theme name whose overrides apply to every theme.")
+
+    (deftheme my-theme-overrides
+      "Per-theme face fixes from `my-theme-overrides-directory'.")
+
+    (defvar my-theme-overrides--timer nil)
+
+    (defun my-theme-overrides-file (theme)
+      "Return the overrides file for THEME (a symbol)."
+      (expand-file-name (format "%s.eld" theme) my-theme-overrides-directory))
+
+    (defun my-theme-overrides--read (theme)
+      "Return the list of (FACE SPEC) overrides for THEME, nil if there are none."
+      (let ((file (my-theme-overrides-file theme)))
+        (when (file-readable-p file)
+          (condition-case err
+              (with-temp-buffer
+                (insert-file-contents file)
+                (read (current-buffer)))
+            (end-of-file nil)
+            (error (display-warning 'my-theme-overrides
+                                    (format "Cannot read %s: %s" file (error-message-string err)))
+                   nil)))))
+
+    (defun my-theme-overrides--write (theme specs)
+      "Write SPECS, a list of (FACE SPEC), as the overrides of THEME."
+      (make-directory my-theme-overrides-directory t)
+      (let ((print-length nil)
+            (print-level nil))
+        (with-temp-file (my-theme-overrides-file theme)
+          (insert (format ";; Face overrides for the `%s' theme, see `my-theme-overrides-mode'.\n" theme))
+          (pp (sort specs (lambda (a b) (string< (car a) (car b)))) (current-buffer)))))
+
+    (defun my-theme-overrides--specs ()
+      "Merge the overrides of `_all' and of all enabled themes, the higher theme winning."
+      (let (merged)
+        (dolist (theme (cons my-theme-overrides-all
+                             (reverse (seq-remove (lambda (th) (memq th my-theme-ignored-themes))
+                                                  custom-enabled-themes))))
+          (dolist (entry (my-theme-overrides--read theme))
+            (setf (alist-get (car entry) merged) (cdr entry))))
+        (nreverse merged)))
+
+    (defun my-theme-overrides-apply ()
+      "Rebuild the `my-theme-overrides' theme for the enabled themes and put it on top."
+      (interactive)
+      (disable-theme 'my-theme-overrides)
+      (put 'my-theme-overrides 'theme-settings nil)
+      (let ((specs (and my-theme-overrides-mode (my-theme-overrides--specs))))
+        (when specs
+          (apply #'custom-theme-set-faces 'my-theme-overrides specs)
+          (enable-theme 'my-theme-overrides))))
+
+    (defun my-theme-overrides--on-enable (theme)
+      "Re-apply the overrides after THEME has been enabled."
+      (unless (memq theme my-theme-ignored-themes)
+        (my-theme-overrides-apply)))
+
+    (defun my-theme-overrides--on-disable (theme)
+      "Re-apply the overrides once the theme switch that disabled THEME is over."
+      ;; Commands disable themes in a loop over `custom-enabled-themes' (e.g.
+      ;; `my-theme-pick'); enabling a theme from inside that loop would disturb it.
+      (unless (memq theme my-theme-ignored-themes)
+        (when (timerp my-theme-overrides--timer)
+          (cancel-timer my-theme-overrides--timer))
+        (setq my-theme-overrides--timer (run-at-time 0 nil #'my-theme-overrides-apply))))
+
+    (define-minor-mode my-theme-overrides-mode
+      "Apply the face fixes from `my-theme-overrides-directory' on top of the enabled theme."
+      :global t
+      (if my-theme-overrides-mode
+          (progn
+            (add-hook 'enable-theme-functions #'my-theme-overrides--on-enable)
+            (add-hook 'disable-theme-functions #'my-theme-overrides--on-disable))
+        (remove-hook 'enable-theme-functions #'my-theme-overrides--on-enable)
+        (remove-hook 'disable-theme-functions #'my-theme-overrides--on-disable))
+      (my-theme-overrides-apply))
+
+    (defun my-theme-overrides-save (&optional all)
+      "Move the faces customized this session into the overrides of the current theme.
+    These are the faces set with Apply in Customize.  Their session (and saved)
+    customization is dropped, so that from now on they change only this theme.
+    With prefix argument ALL, save them into the overrides of every theme."
+      (interactive "P")
+      (let* ((theme (if all my-theme-overrides-all
+                      (or (my-theme-current) (user-error "No theme is enabled"))))
+             (faces (seq-filter (lambda (face) (get face 'customized-face)) (face-list))))
+        (unless faces
+          (user-error "No faces customized this session; change them in Customize and press Apply"))
+        (when (y-or-n-p (format "Save %s into %s overrides? "
+                                (mapconcat #'symbol-name faces ", ") theme))
+          (let ((specs (my-theme-overrides--read theme)))
+            (dolist (face faces)
+              (setf (alist-get face specs) (list (get face 'customized-face)))
+              (custom-push-theme 'theme-face face 'user 'reset)
+              (face-spec-set face nil 'reset))
+            (my-theme-overrides--write theme specs)
+            (my-theme-overrides-apply)
+            (message "Saved %d face(s) into %s" (length faces)
+                     (abbreviate-file-name (my-theme-overrides-file theme)))))))
+
+    (defun my-theme-overrides-edit (&optional all)
+      "Open the overrides file of the current theme; with prefix ALL, the one for every theme.
+    Saving the buffer re-applies the overrides."
+      (interactive "P")
+      (let ((theme (if all my-theme-overrides-all
+                     (or (my-theme-current) my-theme-overrides-all))))
+        (make-directory my-theme-overrides-directory t)
+        (find-file (my-theme-overrides-file theme))
+        (when (= (buffer-size) 0)
+          (insert (format ";; Face overrides for the `%s' theme, see `my-theme-overrides-mode'.\n" theme)
+                  ";; Entries are (FACE SPEC), e.g. (cursor ((t (:background \"red\")))).\n"
+                  "()\n"))
+        (add-hook 'after-save-hook #'my-theme-overrides-apply nil t)))
+
+    (my-theme-overrides-mode 1)
+
+    (global-set-key (kbd "C-z c o") #'my-theme-overrides-save)
+    (global-set-key (kbd "C-z c O") #'my-theme-overrides-edit)
     #+end_src
 
 * Editing
