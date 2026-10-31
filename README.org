@@ -3041,6 +3041,90 @@ Gmail, YouTrack comments and Google Docs."
   (define-key org-mode-map (kbd "C-z S") #'my/org-copy-as-rich-text))
 #+end_src
 
+*** Insert link to the latest screenshot
+
+~Cmd+Shift+4~ saves to =~/Pictures/Screenshots/=; ~C-z I~ inserts a =file:= link to the newest one and shows it inline.
+
+#+begin_src emacs-lisp
+(defun my/org-insert-last-screenshot ()
+  "Insert an org link to the newest file in ~/Pictures/Screenshots."
+  (interactive)
+  (let* ((dir "~/Pictures/Screenshots/")
+         (newest (car (sort (directory-files dir t "\\.png\\'")
+                            #'file-newer-than-file-p))))
+    (unless newest (user-error "No screenshots in %s" dir))
+    (insert (format "[[file:%s]]" (abbreviate-file-name newest)))
+    (org-display-inline-images)))
+
+(with-eval-after-load 'org
+  (define-key org-mode-map (kbd "C-z I") #'my/org-insert-last-screenshot))
+#+end_src
+
+*** Paste clipboard image into org
+
+Puts the clipboard image into =my-clipboard-image-dir= as =clip-<timestamp>.png= and inserts the link (~C-z Y~).
+Get an image onto the clipboard with ~Cmd+Ctrl+Shift+4~ on macOS, the screenshot tool's "copy" on Linux, or
+"Copy image" in any app.
+
+| OS            | Backend                                    | Needs           |
+|---------------+--------------------------------------------+-----------------|
+| macOS         | ~osascript~, =«class PNGf»=                | nothing         |
+| Linux Wayland | ~wl-paste --type image/png~                | =wl-clipboard=  |
+| Linux X11     | ~xclip -selection clipboard -t image/png~  | =xclip=         |
+| fallback      | ~gui-get-selection~ (Emacs 29+, X11/pgtk)  | nothing         |
+
+#+begin_src emacs-lisp
+(defvar my-clipboard-image-dir "~/Pictures/Screenshots/"
+  "Where `my-clipboard-image-to-org' saves clipboard images.")
+
+(defun my--clipboard-image-save (file)
+  "Write the clipboard image to FILE as PNG; return non-nil on success."
+  (cond
+   ((eq system-type 'darwin)
+    (zerop (call-process
+            "osascript" nil nil nil
+            "-e" (format "set f to open for access POSIX file %S with write permission" file)
+            "-e" "try"
+            "-e" "write (the clipboard as «class PNGf») to f"
+            "-e" "close access f"
+            "-e" "on error e"
+            "-e" "close access f"
+            "-e" "error e"
+            "-e" "end try")))
+   ((and (getenv "WAYLAND_DISPLAY") (executable-find "wl-paste"))
+    (zerop (call-process "wl-paste" nil `(:file ,file) nil "--no-newline" "--type" "image/png")))
+   ((and (getenv "DISPLAY") (executable-find "xclip"))
+    (zerop (call-process "xclip" nil `(:file ,file) nil
+                         "-selection" "clipboard" "-t" "image/png" "-o")))
+   (t
+    (let ((data (ignore-errors (gui-get-selection 'CLIPBOARD 'image/png))))
+      (when (and (stringp data) (> (length data) 0))
+        (let ((coding-system-for-write 'binary))
+          (write-region data nil file nil 'silent))
+        t)))))
+
+(defun my-clipboard-image-to-org ()
+  "Save the clipboard image as a PNG in `my-clipboard-image-dir' and insert an org link to it."
+  (interactive)
+  (let* ((dir (expand-file-name my-clipboard-image-dir))
+         (file (expand-file-name (format-time-string "clip-%Y-%m-%d_%H.%M.%S.png") dir)))
+    (make-directory dir t)
+    (unless (and (my--clipboard-image-save file)
+                 (file-exists-p file)
+                 (> (file-attribute-size (file-attributes file)) 0))
+      (when (file-exists-p file) (delete-file file))
+      (user-error "No image in clipboard%s"
+                  (if (and (eq system-type 'gnu/linux)
+                           (not (executable-find "wl-paste"))
+                           (not (executable-find "xclip")))
+                      " (install wl-clipboard or xclip)" "")))
+    (insert (format "[[file:%s]]" (abbreviate-file-name file)))
+    (org-display-inline-images)))
+
+(with-eval-after-load 'org
+  (define-key org-mode-map (kbd "C-z Y") #'my-clipboard-image-to-org))
+#+end_src
+
 *** markdown / plantuml
 
     Markdown has no ~org-babel~, so a fenced ~```plantuml~ block cannot be executed
@@ -6078,7 +6162,7 @@ To re-enable mypy in a specific project, add a .dir-locals.el in that project's 
                                            ; ansi-term
    (global-set-key (kbd "s-s t") '(lambda ()
                                     (interactive)
-                                    (call-process "kitty" nil 0 nil)))
+                                    (call-process "kitty" nil 0 nil "--single-instance")))
 
    (fset 'myshells
          [?\M-x ?i ?b ?u ?f ?f ?e ?r return ?/ ?/ ?/ ?m ?s ?h ?e ?l ?l ?- ?m ?o ?d ?e return ?s ?f])
