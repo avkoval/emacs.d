@@ -142,7 +142,7 @@
    My packages live as git checkouts in =~/.emacs.d/<name>=, where I also develop and push them:
    [[https://github.com/avkoval/ok-gtasks][ok-gtasks]], [[https://github.com/avkoval/okorg2slides][okorg2slides]],
    [[https://github.com/avkoval/org-qa-walk][org-qa-walk]], [[https://github.com/avkoval/org-browser-run][org-browser-run]],
-   [[https://github.com/avkoval/org2docx][org2docx]], [[https://github.com/avkoval/vlq][vlq]], [[https://github.com/avkoval/emacs-org-mode-youtrack][emacs-org-mode-youtrack]]
+   [[https://github.com/avkoval/org2docx][org2docx]], [[https://github.com/avkoval/org2slack][org2slack]], [[https://github.com/avkoval/vlq][vlq]], [[https://github.com/avkoval/emacs-org-mode-youtrack][emacs-org-mode-youtrack]]
    (checked out as =youtrack/=), and [[https://github.com/avkoval/emacs-org-mode-gitlab][emacs-org-mode-gitlab]] (checked out as =gitlab/=).  Their own sections call ~my/own-package~, which clones a missing checkout from GitHub at startup, so a fresh
    machine needs nothing but this file.  The clone fetches over HTTPS (no key needed) and pushes over SSH.
 
@@ -152,7 +152,7 @@
 
    #+begin_src emacs-lisp
    (defvar my/own-packages
-     '("ok-gtasks" "okorg2slides" "org-qa-walk" "org-browser-run" "org2docx" "vlq"
+     '("ok-gtasks" "okorg2slides" "org-qa-walk" "org-browser-run" "org2docx" "org2slack" "vlq"
        ("youtrack" . "emacs-org-mode-youtrack")
        ("gitlab" . "emacs-org-mode-gitlab"))
      "My packages, kept as git checkouts in `user-emacs-directory'.
@@ -3153,55 +3153,30 @@ Pastes cleanly into LibreOffice Calc / Google Sheets."
 #+RESULTS:
 : my/org-table-copy-as-tsv
 
-*** Copy org as rich text (Slack, Gmail, Google Docs)
+*** org2slack — copy Org to Slack with formatting and tables (C-z S)
 
-The Org counterpart of [[file:~/bin/clip2slack]] / [[file:~/bin/md2slack]]: puts the region into the clipboard as
+[[https://github.com/avkoval/org2slack][org2slack]] ([[file:org2slack/README.md]]) puts the region, or the subtree at point, into the clipboard as
 =text/html= *and* =text/plain= in one ~copyq~ call, so ~Ctrl+V~ in Slack keeps bold, italics, links, lists and code.
-A clipboard holding only =text/html= is ignored by Slack, hence ~copyq~ and not ~xclip~.
+The text is expanded by Org's exporter first (=#+INCLUDE=, macros, =:noexport:=), then converted by the bundled
+[[file:org2slack/bin/md2slack]] (pandoc).  Org tables become native Slack tables: text with tables goes as plain
+markdown in one paste (~org2slack-tables~ is =markdown=).  With =split= it is queued in parts (prose, table as TSV,
+prose), and ~C-z M-S~ puts the next part into the clipboard after each paste.
 
-The HTML comes from Org's own exporter (not pandoc), so =#+OPTIONS=, =#+LINK= abbreviations and macros of the
-buffer apply; the plain-text part is the Markdown export.
+| ~C-z S~       | region if active, otherwise the subtree at point |
+| ~C-u C-z S~   | the whole buffer                                 |
+| ~C-z M-S~     | next queued part (=split= mode only)             |
 
-| ~C-z S~         | region if active, otherwise the subtree at point |
-| ~C-u C-z S~     | the whole buffer                                 |
-
-Slack does not render tables (the rows run together); the command warns when the exported text has one.
+=~/bin/md2slack= and =~/bin/clip2slack= are symlinks to the copies in [[file:org2slack/bin/]], used by the
+=clip2slack= desktop hotkey and the =slack-copy= Claude skill.
 
 #+begin_src emacs-lisp
-(require 'ox-html)
-(require 'ox-md)
-
-(defvar my/org-copy-rich-export-options
-  '(:with-toc nil :section-numbers nil :with-title nil :with-author nil :with-date nil
-    :with-sub-superscript nil :with-smart-quotes nil :html-postamble nil)
-  "Export options for `my/org-copy-as-rich-text'.")
-
-(defun my/org-copy-as-rich-text (whole-buffer)
-  "Copy the region as HTML + plain text for pasting with formatting.
-Without an active region copy the subtree at point; with prefix
-argument WHOLE-BUFFER copy the whole buffer.  Pastes into Slack,
-Gmail, YouTrack comments and Google Docs."
-  (interactive "P")
-  (unless (derived-mode-p 'org-mode) (user-error "Not in an Org buffer"))
-  (unless (executable-find "copyq") (user-error "copyq not found: sudo pacman -S copyq"))
-  (let* ((subtreep (not (or whole-buffer (use-region-p))))
-         (scope (cond (whole-buffer "buffer") ((use-region-p) "region") (t "subtree")))
-         (export (lambda (backend)
-                   (save-excursion
-                     (when whole-buffer (deactivate-mark))
-                     (org-export-as backend subtreep nil t my/org-copy-rich-export-options))))
-         (html (string-trim (funcall export 'html)))
-         (text (string-trim (funcall export 'md))))
-    (when (string-empty-p text) (user-error "Nothing to copy"))
-    (unless (zerop (call-process "copyq" nil nil nil "write" "text/html" html "text/plain" text))
-      (user-error "copyq failed; is the server running? (copyq --start-server)"))
-    (call-process "copyq" nil nil nil "select" "0")
-    (deactivate-mark)
-    (message "Copied %s: HTML %d B + text %d B%s" scope (string-bytes html) (string-bytes text)
-             (if (string-match-p "<table" html) " — has a table, Slack will not render it" ""))))
-
-(with-eval-after-load 'org
-  (define-key org-mode-map (kbd "C-z S") #'my/org-copy-as-rich-text))
+(use-package org2slack
+  :load-path (lambda () (my/own-package "org2slack"))
+  :commands (org2slack org2slack-next)
+  :init
+  (with-eval-after-load 'org
+    (define-key org-mode-map (kbd "C-z S") #'org2slack)
+    (define-key org-mode-map (kbd "C-z M-S") #'org2slack-next)))
 #+end_src
 
 *** Insert link to the latest screenshot
