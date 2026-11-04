@@ -3200,7 +3200,9 @@ prose), and ~C-z M-S~ puts the next part into the clipboard after each paste.
 
 *** Paste clipboard image into org
 
-Puts the clipboard image into =my-clipboard-image-dir= as =clip-<timestamp>.png= and inserts the link (~C-z Y~).
+Puts the clipboard image into =my-clipboard-image-dir= as =clip-<timestamp>.png= and inserts a reference to it (~C-z Y~):
+an org link (shown inline) in Org buffers; the plain absolute path in terminal buffers (ghostel, eat, vterm), so a
+Claude Code session attaches the image as =[Image #N]=; the abbreviated path elsewhere.
 Get an image onto the clipboard with ~Cmd+Ctrl+Shift+4~ on macOS, the screenshot tool's "copy" on Linux, or
 "Copy image" in any app.
 
@@ -3241,8 +3243,22 @@ Get an image onto the clipboard with ~Cmd+Ctrl+Shift+4~ on macOS, the screenshot
           (write-region data nil file nil 'silent))
         t)))))
 
+(defun my--clipboard-image-insert-ref (file)
+  "Insert a reference to the image FILE suited to the current buffer."
+  (cond
+   ((derived-mode-p 'org-mode)
+    (insert (format "[[file:%s]]" (abbreviate-file-name file)))
+    (org-display-inline-images))
+   ;; Terminals: Claude Code attaches an image only from a plain path.
+   ((derived-mode-p 'ghostel-mode) (ghostel-paste-string (concat file " ")))
+   ((derived-mode-p 'eat-mode) (eat-term-send-string-as-yank eat-terminal (list file " ")))
+   ((derived-mode-p 'vterm-mode) (vterm-insert file " "))
+   (t (insert (abbreviate-file-name file)))))
+
 (defun my-clipboard-image-to-org ()
-  "Save the clipboard image as a PNG in `my-clipboard-image-dir' and insert an org link to it."
+  "Save the clipboard image as a PNG in `my-clipboard-image-dir' and insert a reference to it.
+In Org buffers the reference is an org link, in terminal buffers (e.g. a
+Claude Code session) the plain absolute path, see `my--clipboard-image-insert-ref'."
   (interactive)
   (let* ((dir (expand-file-name my-clipboard-image-dir))
          (file (expand-file-name (format-time-string "clip-%Y-%m-%d_%H.%M.%S.png") dir)))
@@ -3256,11 +3272,10 @@ Get an image onto the clipboard with ~Cmd+Ctrl+Shift+4~ on macOS, the screenshot
                            (not (executable-find "wl-paste"))
                            (not (executable-find "xclip")))
                       " (install wl-clipboard or xclip)" "")))
-    (insert (format "[[file:%s]]" (abbreviate-file-name file)))
-    (org-display-inline-images)))
+    (my--clipboard-image-insert-ref file)))
 
-(with-eval-after-load 'org
-  (define-key org-mode-map (kbd "C-z Y") #'my-clipboard-image-to-org))
+;; Global, so it also works in Claude Code (ghostel keeps C-z for Emacs).
+(global-set-key (kbd "C-z Y") #'my-clipboard-image-to-org)
 #+end_src
 
 *** markdown / plantuml
