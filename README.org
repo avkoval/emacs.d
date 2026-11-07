@@ -388,8 +388,8 @@
 ** Editing commands
 
    #+begin_src emacs-lisp
+    (global-set-key (kbd "C-c SPC") #'set-mark-command)
     ;; (global-set-key ["s-\\"] 'delete-other-windows)
-
     ;; Move by whitespace-delimited chunks ("big words"), coarser than
     ;; M-f/M-b which break on every dot/slash/@ inside things like URLs.
     ;; With the "^" spec, holding Shift extends the region, so
