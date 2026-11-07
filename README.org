@@ -3936,6 +3936,78 @@ With prefix ARG, replace the converted text in place instead of copying it."
    )
    #+end_src
 
+*** Stable export IDs (no random =orgXXXXXXX= on every export)
+
+    Org gives every exported heading a random ID (=id="orgc40a059"=, =outline-container-…=, =text-…=, TOC links), so
+    each export of an unchanged file rewrites most of the HTML and every commit of it is a large diff.
+    ~my-org-stable-ids-mode~ keeps Org's ID format but computes the number from a hash of the heading's title, so an
+    ID changes only when its title changes. Nothing is written into the org file (no =CUSTOM_ID= / =ID= properties);
+    a heading that has a =CUSTOM_ID= still uses it, as before.
+
+    - ~my-org-stable-ids-source~: =title= (default) — the title only; =title-and-content= — the title plus the
+      heading's own text (not its subheadings), so the ID also changes when that text changes.
+    - Two headings with the same title get consecutive numbers, stable while their order stays the same.
+    - Other elements that get an ID (tables, blocks, targets…) hash their type, the title of the heading they are
+      under and their own text.
+    - Applies to every exporter that uses ~org-export-get-reference~ (HTML, LaTeX, ODT, Markdown…).
+      =M-x my-org-stable-ids-mode= turns it off.
+
+    #+begin_src emacs-lisp
+    (defcustom my-org-stable-ids-source 'title
+      "What the export ID of a heading is computed from, see `my-org-stable-ids-mode'."
+      :type '(choice (const :tag "Heading title only" title)
+                     (const :tag "Title and the heading's own text" title-and-content))
+      :group 'org-export)
+
+    (defvar my-org-stable-ids--datum nil
+      "Element or object `org-export-get-reference' is called for.")
+
+    (defun my-org-stable-ids--text (datum)
+      "Return the text the export ID of DATUM is computed from."
+      (if (memq (org-element-type datum) '(headline inlinetask))
+          (concat (org-element-property :raw-value datum)
+                  (when (eq my-org-stable-ids-source 'title-and-content)
+                    (let ((section (car (org-element-contents datum))))
+                      (when (org-element-type-p section 'section)
+                        (concat "\0" (org-element-interpret-data section))))))
+        (let ((heading (org-element-lineage datum '(headline inlinetask))))
+          (concat (symbol-name (org-element-type datum)) "\0"
+                  (and heading (org-element-property :raw-value heading)) "\0"
+                  (org-element-interpret-data datum)))))
+
+    (defun my-org-stable-ids--get-reference (orig datum info)
+      "Call ORIG (`org-export-get-reference') with DATUM visible to the reference generator."
+      (let ((my-org-stable-ids--datum datum))
+        (funcall orig datum info)))
+
+    (defun my-org-stable-ids--new-reference (orig references)
+      "Return a reference hashed from the current datum instead of ORIG's random one.
+    REFERENCES are the references in use, as in `org-export-new-reference'."
+      (if (not my-org-stable-ids--datum)
+          (funcall orig references)
+        (let ((new (string-to-number
+                    (substring (secure-hash 'sha1 (my-org-stable-ids--text my-org-stable-ids--datum)) 0 7)
+                    16)))
+          ;; The same text twice: take the next free number.
+          (while (rassq new references)
+            (setq new (% (1+ new) #x10000000)))
+          new)))
+
+    (define-minor-mode my-org-stable-ids-mode
+      "Compute Org export IDs (orgXXXXXXX) from heading titles instead of at random.
+    See `my-org-stable-ids-source'."
+      :global t
+      :group 'org-export
+      (if my-org-stable-ids-mode
+          (progn
+            (advice-add 'org-export-get-reference :around #'my-org-stable-ids--get-reference)
+            (advice-add 'org-export-new-reference :around #'my-org-stable-ids--new-reference))
+        (advice-remove 'org-export-get-reference #'my-org-stable-ids--get-reference)
+        (advice-remove 'org-export-new-reference #'my-org-stable-ids--new-reference)))
+
+    (my-org-stable-ids-mode 1)
+    #+end_src
+
 *** ox-moderncv
 
    #+begin_src emacs-lisp
