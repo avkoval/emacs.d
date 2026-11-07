@@ -4621,9 +4621,23 @@ https://github.com/thndrbrrr/gtasks-org-tools
 #+RESULTS:
 
 *** ok-gtasks
+
+    The Google OAuth client lives in [[~/.authinfo.gpg]] as
+    =machine ok-gtasks login CLIENT_ID password CLIENT_SECRET=.  The secret is passed as a
+    function and the client ID is filled in on first use, so nothing is decrypted at startup.
+
     #+begin_src emacs-lisp
     (add-to-list 'load-path (my/own-package "ok-gtasks"))
     (require 'ok-gtasks)
+
+    (setq ok-gtasks-client-secret (lambda () (ok/secret "ok-gtasks")))
+
+    (defun my/ok-gtasks-load-client-id (&rest _)
+      "Fill `ok-gtasks-client-id' from the ok-gtasks auth-source entry."
+      (unless ok-gtasks-client-id
+        (setq ok-gtasks-client-id (plist-get (ok/auth-entry "ok-gtasks") :user))))
+    (advice-add 'ok-gtasks--ensure-access-token :before #'my/ok-gtasks-load-client-id)
+    (advice-add 'ok-gtasks-authorize :before #'my/ok-gtasks-load-client-id)
 
     (global-set-key (kbd "C-c s-f") 'ok-gtasks-pull)
     (global-set-key (kbd "C-c s-p") 'ok-gtasks-push)
