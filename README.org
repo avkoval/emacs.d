@@ -308,8 +308,8 @@
     (global-set-key [(s w)] 'other-window)
     (global-set-key "\C-z-" 'previous-window-any-frame)
     (global-set-key "\C-z+" 'next-window-any-frame)
-    (global-set-key ["s-`"] 'delete-other-windows)
-    (global-set-key ["s-ё"] 'delete-other-windows)
+    (global-set-key (kbd "s-`") 'delete-other-windows)
+    (global-set-key (kbd "s-ё") 'delete-other-windows)
     (global-set-key [(control escape)] 'delete-other-windows)
     ;; (add-hook 'magit-diff-mode
     ;;           '(lambda ()
@@ -497,6 +497,8 @@ punctuation (e.g. \" \\t\\n,.;:\") for finer, sentence-like movement.")
         (query-replace emacs-selected x-clipboard)
         )
       )
+    ;; C-x 6 is an autoloaded keymap; neomacs can't bind under it until it's loaded.
+    (require 'two-column)
     (global-set-key (kbd "C-x 6 x") 'replace-selected-with-clipboard)
    #+end_src
 
@@ -1611,7 +1613,7 @@ punctuation (e.g. \" \\t\\n,.;:\") for finer, sentence-like movement.")
         (savehist-mode 1))
 
        :bind (([M-f3] . helm-find-files)
-              (["s-\\"] . helm-buffers-list)
+              ("s-\\" . helm-buffers-list)
               ("C-z C-f" . helm-find-files)
               ([M-f9] . helm-mark-ring)
               ("s-x" . helm-M-x)
