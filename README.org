@@ -754,16 +754,23 @@ punctuation (e.g. \" \\t\\n,.;:\") for finer, sentence-like movement.")
 
 ** large files
    Do not ask for confirmation for opening large file, because Helm will freeze with follow mode enabled (TBD report a bug?)
+
+   The answer is ~nil~ ("open normally"), not ~raw~: ~raw~ opens the file literally, with no major mode, so a PDF
+   above ~large-file-warning-threshold~ showed its bytes instead of ~pdf-view-mode~ until the buffer was reverted.
+
+   The threshold itself follows the machine: 1% of total RAM (~640 MB with 64 GB) instead of the default 10 MB, and
+   100 MB where ~memory-info~ is not available.
    #+begin_src emacs-lisp
-   (defun files--ask-user-about-large-file (size op-type filename offer-raw)
-     "Query the user about what to do with large files.
-   Files are \"large\" if file SIZE is larger than `large-file-warning-threshold'.
+   (setq large-file-warning-threshold
+         (if-let* ((ram-kib (car (memory-info))))
+             (/ (* ram-kib 1024) 100)
+           (* 100 1024 1024)))
 
-   OP-TYPE specifies the file operation being performed on FILENAME.
-
-   If OFFER-RAW is true, give user the additional option to open the
-   file literally."
-     'raw)
+   (defun files--ask-user-about-large-file (_size _op-type _filename _offer-raw)
+     "Open large files normally without asking.
+   Replaces the prompt `abort-if-file-too-large' shows for files larger than
+   `large-file-warning-threshold'; nil means open as usual, with a major mode."
+     nil)
    #+end_src
 
 ** Built-in editing, display and scrolling behaviour
@@ -7101,12 +7108,42 @@ To re-enable mypy in a specific project, add a .dir-locals.el in that project's 
 
 ** pdf-tools
 
+   The annotation list (=C-c C-a l=) has a /Subject/ column, and the header above a displayed comment shows the
+   same subject instead of "No subject".  pdf-tools cannot write a PDF annotation's Subject field (epdfinfo
+   only writes the comment and the label, and poppler has no subject setter), so the first line of the comment
+   is used as the subject: to change it, edit the comment (=e= in the list, or click the annotation).  A real
+   Subject set by another PDF tool still takes precedence.  The column comes after /Date/ because pdf-tools sorts
+   dates by the fourth column.
+
    #+begin_src emacs-lisp
+     (defun ok/pdf-annot-subject (a)
+       "Return annotation A's Subject, else the first line of its comment, or nil."
+       (seq-find (lambda (s) (and s (not (string-blank-p s))))
+                 (list (pdf-annot-get a 'subject)
+                       (car (split-string (or (pdf-annot-get a 'contents) "") "\n")))))
+
+     (defun ok/pdf-annot-print-subject (orig a property)
+       "Print A's subject via `ok/pdf-annot-subject'; other properties via ORIG."
+       (if (eq property 'subject)
+           (or (ok/pdf-annot-subject a) "No subject")
+         (funcall orig a property)))
+
+     (defun ok/pdf-annot-subject-column (orig a)
+       "Wrap ORIG's list-entry formatter for A to also format a `subject' column."
+       (let ((format-entry (funcall orig a)))
+         (lambda (fmt)
+           (if (eq (car fmt) 'subject)
+               (truncate-string-to-width (or (ok/pdf-annot-subject a) "") (cdr fmt))
+             (funcall format-entry fmt)))))
+
      (use-package pdf-tools
        :custom
        (pdf-view-midnight-colors '("#655370" . "#fbf8ef"))
+       (pdf-annot-list-format '((page . 3) (type . 10) (label . 14) (date . 24) (subject . 60)))
        :config
        (pdf-tools-install)
+       (advice-add 'pdf-annot-print-property :around #'ok/pdf-annot-print-subject)
+       (advice-add 'pdf-annot--make-entry-formatter :around #'ok/pdf-annot-subject-column)
        )
    #+end_src
 
