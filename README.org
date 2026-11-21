@@ -258,7 +258,7 @@
     (global-set-key [f8]  'my-f8key)
     (global-set-key [C-f6] 'bookmark-jump)
     (global-set-key [(shift f8)] 'flymake-goto-previous-error)
-    (global-set-key [f11] 'display-line-numbers-mode)
+    ;; <f11> keeps its standard binding (toggle-frame-fullscreen); line numbers are on C-z l.
     ;; (setq display-line-numbers-type 'relative) ;; default
     ;; (setq display-line-numbers-type 'absolute) ;; default
     (global-set-key (kbd "C-x <f11> r") (lambda () (interactive) (setq display-line-numbers-type 'relative)))
@@ -6619,6 +6619,51 @@ To re-enable mypy in a specific project, add a .dir-locals.el in that project's 
    (setq ghostel-module-auto-install 'download)
    #+end_src
 
+*** One Emacs key from a terminal buffer: =s-<f11>=
+
+    =s-<f11>= (~my-ghostel-emacs-key~) in a ghostel buffer reads the next key sequence the way Emacs would read it in
+    a plain buffer and runs its command: ghostel's terminal keymaps (semi-char and char mode alike) are switched off
+    for that one key sequence, and only the global map and minor-mode maps stay active. So =s-<f11> M-w=,
+    =s-<f11> C-M-a= or =s-<f11> C-s= run Emacs commands, while the same keys typed without the prefix still go to the
+    terminal. It is the reverse of =C-c C-q= (~ghostel-send-next-key~), which sends one key to the terminal.
+
+    A prefix argument goes before the prefix key: =C-u s-<f11> C-x C-f=. =s-<f11>= is bound only in ghostel buffers,
+    in ~ghostel-mode-map~ (which semi-char mode inherits) and in ~ghostel-char-mode-map~. ghostel sends no =s-= keys
+    to the terminal, so it needs no entry in ~ghostel-keymap-exceptions~.
+
+    #+begin_src emacs-lisp
+    (defvar ghostel--char-mode-override-active)
+
+    (defun my-ghostel-emacs-key ()
+      "Read a key sequence with ghostel's terminal keymaps off and run its command.
+    In a ghostel buffer the local map and the char-mode override are disabled
+    while the key sequence is read, so it resolves through minor-mode maps and
+    the global map only.  The command then runs in the buffer as usual, with
+    any prefix argument given before this command."
+      (interactive)
+      (let ((ghostel (derived-mode-p 'ghostel-mode))
+            (local-map (current-local-map))
+            keys cmd)
+        (unwind-protect
+            (let ((ghostel--char-mode-override-active nil))
+              (when ghostel
+                (use-local-map nil))
+              (setq keys (read-key-sequence-vector "Emacs key: "))
+              (setq cmd (key-binding keys t)))
+          (when ghostel
+            (use-local-map local-map)))
+        (if (not (commandp cmd))
+            (message "%s is undefined" (key-description keys))
+          (setq this-command cmd
+                last-command-event (aref keys (1- (length keys))))
+          (command-execute cmd t keys))))
+
+    (with-eval-after-load 'ghostel
+      ;; Semi-char mode inherits `ghostel-mode-map'; char mode has no parent.
+      (define-key ghostel-mode-map (kbd "s-<f11>") #'my-ghostel-emacs-key)
+      (define-key ghostel-char-mode-map (kbd "s-<f11>") #'my-ghostel-emacs-key))
+    #+end_src
+
 *** Keys that reach Emacs, not the terminal
 
     Semi-char mode sends every F-key with the modifiers =S-=, =C-=, =M-=, =C-S-=, =M-S-= and =C-M-= to the
@@ -7316,6 +7361,99 @@ To re-enable mypy in a specific project, add a .dir-locals.el in that project's 
        (setq lab-host (concat "https://" gitlab-org-host))
        (unless lab-token
          (setq lab-token (gitlab-org-glab-token)))))
+   #+end_src
+
+** Slack
+
+   [[https://github.com/emacs-slack/emacs-slack][emacs-slack]] (MELPA =slack=), under the =C-x / S= prefix.  Nothing connects at startup: the
+   package loads on the first =C-x / S= command, registers the team and connects then.  Connecting is
+   asynchronous, so after the first command the room list fills in once "Slack Authorization
+   Finished" is shown; =C-x / S S= is the plain "connect" key.
+
+   The workspace host (~ok/slack-host~, e.g. =TEAM.slack.com=) is private and is set in the
+   =custom-file=; the team name is its first label.  The session token (=xoxc-…=) and the =d= cookie
+   (=xoxd-…=) live in [[~/.authinfo.gpg]] as two lines, the cookie under the same login with
+   =^cookie= appended (emacs-slack's convention):
+
+   #+begin_example
+   machine TEAM.slack.com login EMAIL password xoxc-…
+   machine TEAM.slack.com login EMAIL^cookie password xoxd-…
+   #+end_example
+
+   =M-x slack-refresh-token= explains how to take both from a logged-in browser; when the token
+   expires, update the two lines and run =C-x / S S= again: it drops the old team (a re-registered
+   team with a new token would otherwise be started alongside the stale one) and reconnects.
+
+   =:mark-as-read-immediately nil= marks a message read only when point is on it, so messages
+   Emacs merely received still show as unread on the phone and in the desktop app.
+
+   #+begin_src emacs-lisp
+   (defcustom ok/slack-host nil
+     "Slack workspace host, e.g. \"TEAM.slack.com\".
+   Private; set in the `custom-file'."
+     :type '(choice (const nil) string)
+     :group 'external)
+
+   (defun ok/slack-credentials ()
+     "Return (TOKEN . COOKIE) for `ok/slack-host' from `auth-sources'.
+   Cached lookups are dropped first, so freshly saved credentials are seen."
+     (unless ok/slack-host
+       (user-error "Set `ok/slack-host' in the custom-file"))
+     (auth-source-forget+ :host ok/slack-host)
+     (let* ((entries (auth-source-search :host ok/slack-host :max 2))
+            (token (seq-find (lambda (e) (not (string-suffix-p "^cookie" (plist-get e :user))))
+                             entries))
+            (login (plist-get token :user)))
+       (unless token
+         (user-error "No %s token in auth-sources" ok/slack-host))
+       (cons (ok/auth-secret-value token)
+             (ok/secret ok/slack-host (concat login "^cookie")))))
+
+   (defun ok/slack-register ()
+     "Register the `ok/slack-host' team with fresh credentials from auth-source."
+     (let ((creds (ok/slack-credentials)))
+       (slack-register-team
+        :name (car (split-string ok/slack-host "\\."))
+        :token (car creds)
+        :cookie (cdr creds)
+        :full-and-display-names t
+        :mark-as-read-immediately nil
+        :default t)))
+
+   (defun ok/slack-start ()
+     "Connect to Slack; if already loaded, re-read the credentials and reconnect."
+     (interactive)
+     (if (not (featurep 'slack))
+         (require 'slack)               ; :config registers and connects
+       (slack-stop t)
+       (ok/slack-register)
+       (slack-start)))
+
+   (use-package slack
+     :defer t
+     :bind (("C-x / S S" . ok/slack-start)
+            ("C-x / S c" . slack-select-rooms)
+            ("C-x / S u" . slack-select-unread-rooms)
+            ("C-x / S U" . slack-user-select)
+            ("C-x / S s" . slack-search-from-messages)
+            ("C-x / S t" . slack-thread-show-or-create)
+            ("C-x / S r" . slack-message-add-reaction)
+            ("C-x / S e" . slack-message-edit)
+            ("C-x / S q" . slack-quote-and-reply)
+            ("C-x / S J" . slack-jump-to-browser)
+            ("C-x / S K" . slack-stop)
+            :map slack-message-buffer-mode-map
+            ("C-c '" . slack-message-write-another-buffer)
+            :map slack-thread-message-buffer-mode-map
+            ("C-c '" . slack-message-write-another-buffer)
+            :map slack-message-compose-buffer-mode-map
+            ("C-c '" . slack-message-send-from-buffer))
+     :config
+     ;; Missing credentials are a hint, not a use-package :config error.
+     (condition-case err
+         (progn (ok/slack-register)
+                (slack-start))
+       (user-error (message "%s; add it, then C-x / S S" (cadr err)))))
    #+end_src
 
 ** openwith
