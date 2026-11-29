@@ -6136,6 +6136,28 @@ To re-enable mypy in a specific project, add a .dir-locals.el in that project's 
    )
    #+end_src
 
+*** ClojureDart REPL (inf-clojure + cljd-repl)
+
+   ClojureDart's =clj -M:cljd flutter= watcher opens a /socket/ REPL (not nREPL, so CIDER can't connect) on a random
+   port, writes "<port> <pid>" to =REPL.lock= in the project root and evaluates forms in the running Flutter app
+   through hot reload. [[file:lisp/cljd-repl/cljd-repl.el]] works for any ClojureDart project: =M-x cljd-repl= finds
+   =REPL.lock= above the current buffer and connects =inf-clojure= (REPL type =cljd=: no doc/eldoc/completion
+   lookups, =clojure.repl= is not ported); in =.cljd= buffers =C-x C-e=, =C-M-x= and =C-c C-k= send code to the app,
+   and the value of =C-x C-e= / =C-M-x= shows inline after the form (" => value", CIDER-style) until the next
+   command.
+
+   #+begin_src emacs-lisp
+     (use-package inf-clojure
+       :ensure t
+       :defer t)
+
+     (use-package cljd-repl
+       :ensure nil
+       :load-path "lisp/cljd-repl"
+       :commands (cljd-repl)
+       :hook (clojuredart-mode . cljd-repl--enable))
+   #+end_src
+
 ** typescript-mode
 
    #+begin_src emacs-lisp
