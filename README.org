@@ -152,7 +152,8 @@
 
    #+begin_src emacs-lisp
    (defvar my/own-packages
-     '("ok-gtasks" "okorg2slides" "org-qa-walk" "org-browser-run" "org2docx" "org2slack" "vlq"
+     '("ok-gtasks" "okorg2slides" "org-qa-walk" "org-browser-run" "org2docx" "vlq"
+       ;; "org2slack"  ; disabled: not on GitHub yet (local copy: ~/Shared-ok2412/.emacs.d/org2slack)
        ("youtrack" . "emacs-org-mode-youtrack")
        ("gitlab" . "emacs-org-mode-gitlab"))
      "My packages, kept as git checkouts in `user-emacs-directory'.
@@ -3162,7 +3163,7 @@ Pastes cleanly into LibreOffice Calc / Google Sheets."
 #+RESULTS:
 : my/org-table-copy-as-tsv
 
-*** org2slack — copy Org to Slack with formatting and tables (C-z S)
+*** COMMENT org2slack — copy Org to Slack with formatting and tables (C-z S)
 
 [[https://github.com/avkoval/org2slack][org2slack]] ([[file:org2slack/README.md]]) puts the region, or the subtree at point, into the clipboard as
 =text/html= *and* =text/plain= in one ~copyq~ call, so ~Ctrl+V~ in Slack keeps bold, italics, links, lists and code.
@@ -3178,7 +3179,9 @@ prose), and ~C-z M-S~ puts the next part into the clipboard after each paste.
 =~/bin/md2slack= and =~/bin/clip2slack= are symlinks to the copies in [[file:org2slack/bin/]], used by the
 =clip2slack= desktop hotkey and the =slack-copy= Claude skill.
 
-#+begin_src emacs-lisp
+# DISABLED (2026-11-29): github.com/avkoval/org2slack is not published yet, so the
+# clone in `my/own-package' fails. Remove ":tangle no" to re-enable after pushing.
+#+begin_src emacs-lisp :tangle no
 (use-package org2slack
   :load-path (lambda () (my/own-package "org2slack"))
   :commands (org2slack org2slack-next)
