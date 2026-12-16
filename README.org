@@ -6946,6 +6946,12 @@ To re-enable mypy in a specific project, add a .dir-locals.el in that project's 
     family is claudemacs's ~:tool-kind~, so registry entries such as =claude-2= or =codex-personal= are grouped
     with their CLI. With a single session the picker switches straight to it.
 
+    Each entry shows the directory and then the session's terminal title, so =claude-1=, =claude-2=, … can be told
+    apart by what they work on; the CLI name is left out because each key lists one family, and a second session in
+    the same directory gets a =[#2]= tag. Claude Code sets that title (OSC 0/2) to the session topic, and ghostel keeps it in
+    ~ghostel-title~; a session without a topic yet shows only its name and directory. Codex does the same once
+    [[~/.codex/config.toml]] has ~terminal_title = ["run-state", "thread-title"]~ in its =[tui]= table.
+
     #+begin_src emacs-lisp
     (defun my-claudemacs--sessions-of-kind (kind)
       "Return claudemacs session info plists whose tool kind is KIND, newest first."
@@ -6958,12 +6964,28 @@ To re-enable mypy in a specific project, add a .dir-locals.el in that project's 
                                (mapcar #'claudemacs--get-session-info
                                        (claudemacs--list-all-sessions)))))
 
+    (defun my-claudemacs--session-title (buf)
+      "Return the terminal title the CLI in BUF set, or nil.
+    Claude Code titles its terminal with the session topic behind a status glyph
+    \(✳ idle, a spinner while working); the bare program name means no topic yet."
+      (let ((title (and (boundp 'ghostel-title)
+                        (buffer-local-value 'ghostel-title buf))))
+        (and title
+             (not (let ((case-fold-search t))
+                    (string-match-p "\\`\\(?:[^[:alnum:] ]+ \\)?\\(?:claude code\\|codex\\)\\'"
+                                    (string-trim title))))
+             (string-trim title))))
+
     (defun my-claudemacs--session-label (info)
-      "Return a completion label for claudemacs session INFO."
-      (let ((buf (plist-get info :buffer)))
-        (concat (claudemacs--format-tool-instance-name (plist-get info :tool)
-                                                       (plist-get info :instance))
-                "  " (abbreviate-file-name (plist-get info :session-id))
+      "Return a completion label for claudemacs session INFO.
+    The CLI name is left out, since each picker lists one family; a second
+    session in the same folder is told apart by its instance number."
+      (let* ((buf (plist-get info :buffer))
+             (title (my-claudemacs--session-title buf))
+             (instance (plist-get info :instance)))
+        (concat (string-pad (abbreviate-file-name (plist-get info :session-id)) 40)
+                (and title (concat "  " (truncate-string-to-width title 60 nil nil "…")))
+                (and instance (> instance 1) (format "  [#%d]" instance))
                 (and (get-buffer-window buf t) "  [visible]")
                 (and (not (ignore-errors (with-current-buffer buf (claudemacs--terminal-live-p))))
                      "  [no process]"))))
