@@ -6034,6 +6034,50 @@ To re-enable mypy in a specific project, add a .dir-locals.el in that project's 
      (global-set-key (kbd "C-c ,") 'indent-tools-hydra/body)
    #+end_src
 
+*** yaml-ts-mode: next/prev sibling
+
+    Built-in ~yaml-ts-mode~ treats only =key: value= pairs as "list" things, so =C-M-n= /
+    =C-M-p= skip over =- item= entries and land at the /end/ of the current block instead
+    of the next sibling.  These commands jump to the start of the next/previous key/value
+    pair or list item at the same level, skipping comments.  =C-M-u= (up to parent) is
+    left built-in.
+
+    #+begin_src emacs-lisp
+      (defun my/yaml-ts--item ()
+        "Nearest enclosing key/value pair or list item at point."
+        (treesit-parent-until
+         (treesit-node-at (point))
+         (lambda (n) (member (treesit-node-type n)
+                             '("block_mapping_pair" "block_sequence_item")))
+         t))
+
+      (defun my/yaml-ts-sibling (dir)
+        "Move to the next (DIR > 0) or previous sibling YAML item."
+        (let* ((step (lambda (n) (if (> dir 0)
+                                     (treesit-node-next-sibling n t)
+                                   (treesit-node-prev-sibling n t))))
+               (sib (when-let* ((item (my/yaml-ts--item))) (funcall step item))))
+          (while (and sib (equal (treesit-node-type sib) "comment"))
+            (setq sib (funcall step sib)))
+          (if sib
+              (goto-char (treesit-node-start sib))
+            (user-error "No %s sibling" (if (> dir 0) "next" "previous")))))
+
+      (defun my/yaml-ts-next-sibling ()
+        "Jump to the next sibling key/value pair or list item."
+        (interactive)
+        (my/yaml-ts-sibling 1))
+
+      (defun my/yaml-ts-prev-sibling ()
+        "Jump to the previous sibling key/value pair or list item."
+        (interactive)
+        (my/yaml-ts-sibling -1))
+
+      (with-eval-after-load 'yaml-ts-mode
+        (keymap-set yaml-ts-mode-map "C-M-n" #'my/yaml-ts-next-sibling)
+        (keymap-set yaml-ts-mode-map "C-M-p" #'my/yaml-ts-prev-sibling))
+    #+end_src
+
 ** prog-mode
 
    #+begin_src emacs-lisp
