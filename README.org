@@ -4744,26 +4744,48 @@ https://github.com/thndrbrrr/gtasks-org-tools
  )
  #+end_src
 
-*** switch to org-agenda file
-    My custom helm extension
+*** switch to org agenda buffer or file — =C-x O=
+
+    One picker, through plain ~completing-read~ (so Vertico, like the =C-x <f1>= / =C-x <f2>= session pickers),
+    for the open agenda views (=*Org Agenda*=, sticky =*Org Agenda(a:…)*= ones) followed by the agenda files.
+    Agenda views come first, most recently shown first; with a single candidate it switches straight to it.
 
     #+begin_src emacs-lisp
-    (defvar avk-switch-to-org-agenda-file
-      (helm-build-sync-source "Switch to org agenda file"
-        :candidates 'org-agenda-files
-        :action '(("Navidate to" . (lambda (file-name)
-                                     (find-file file-name)
-                                     ))
-
-                  )
-        :persistent-help "Switch to org agenda file"))
+    (defun avk--org-agenda-switch-candidates ()
+      "Return (LABEL . TARGET) pairs: open agenda view buffers, then agenda file names.
+    TARGET is plain data rather than a closure, so this works whether the block
+    is loaded with lexical binding (tangled) or evaluated by org-babel (dynamic)."
+      (append
+       (mapcar (lambda (b) (cons (concat "[agenda]  " (buffer-name b)) b))
+               (seq-filter (lambda (b) (with-current-buffer b (derived-mode-p 'org-agenda-mode)))
+                           (buffer-list)))
+       (mapcar (lambda (f) (cons (concat "[file]    " (abbreviate-file-name f)
+                                         (and (find-buffer-visiting f) "  [open]"))
+                                 f))
+               (org-agenda-files))))
 
     (defun avk-switch-org-agenda-file ()
+      "Switch to an open Org agenda view or to one of `org-agenda-files'."
       (interactive)
-      (helm :sources '(avk-switch-to-org-agenda-file))
-      )
+      (require 'org-agenda)
+      (let* ((choices (avk--org-agenda-switch-candidates))
+             (target (cdr (assoc (cond ((null choices)
+                                        (user-error "No agenda views or agenda files"))
+                                       ((cdr choices)
+                                        (completing-read
+                                         "Org agenda: "
+                                         (lambda (string pred action)
+                                           (if (eq action 'metadata)
+                                               '(metadata (display-sort-function . identity))
+                                             (complete-with-action action choices string pred)))
+                                         nil t))
+                                       (t (caar choices)))
+                                 choices))))
+        (if (bufferp target)
+            (switch-to-buffer target)
+          (find-file target))))
 
-    (define-key global-map (kbd "C-x O") 'avk-switch-org-agenda-file)
+    (define-key global-map (kbd "C-x ,") 'avk-switch-org-agenda-file)
     #+end_src
 
 *** org-html export
