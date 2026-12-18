@@ -6999,6 +6999,12 @@ To re-enable mypy in a specific project, add a .dir-locals.el in that project's 
     ~ghostel-title~; a session without a topic yet shows only its name and directory. Codex does the same once
     [[~/.codex/config.toml]] has ~terminal_title = ["run-state", "thread-title"]~ in its =[tui]= table.
 
+    After the directory each entry shows the model in brackets, read live from the CLI's own files: for Claude, the
+    terminal's PID names the session in =~/.claude/sessions/PID.json= and the last reply in its transcript under
+    =~/.claude/projects/= gives the model (so =/model= switches show up); for Codex, ~lsof~ finds the rollout file the
+    process keeps open under =~/.codex/sessions/= and its last =turn_context= gives model and reasoning effort.  A
+    session that has not answered yet shows no model.
+
     #+begin_src emacs-lisp
     (defun my-claudemacs--sessions-of-kind (kind)
       "Return claudemacs session info plists whose tool kind is KIND, newest first."
@@ -7023,14 +7029,89 @@ To re-enable mypy in a specific project, add a .dir-locals.el in that project's 
                                     (string-trim title))))
              (string-trim title))))
 
+    (defun my-claudemacs--file-tail (file bytes)
+      "Insert the last BYTES of FILE into the current buffer."
+      (let ((size (file-attribute-size (file-attributes file))))
+        (insert-file-contents file nil (max 0 (- size bytes)) size)))
+
+    (defun my-claudemacs--claude-model (pid fallback-uuid)
+      "Return the model the Claude Code process PID last answered with, or nil.
+    The session id comes from ~/.claude/sessions/PID.json, which follows /clear and
+    /resume; FALLBACK-UUID is used when that file is missing.  The model is read
+    from the last assistant message in the session transcript."
+      (let* ((pid-file (and pid (expand-file-name (format "~/.claude/sessions/%d.json" pid))))
+             (uuid (or (and pid-file (file-readable-p pid-file)
+                            (ignore-errors
+                              (gethash "sessionId"
+                                       (with-temp-buffer
+                                         (insert-file-contents pid-file)
+                                         (json-parse-buffer)))))
+                       fallback-uuid))
+             (transcript (and uuid (car (file-expand-wildcards
+                                         (expand-file-name (format "~/.claude/projects/*/%s.jsonl" uuid)))))))
+        (when transcript
+          (with-temp-buffer
+            (seq-some (lambda (bytes)
+                        (erase-buffer)
+                        (my-claudemacs--file-tail transcript bytes)
+                        (goto-char (point-max))
+                        (let (model)
+                          (while (and (not model)
+                                      (re-search-backward "\"model\":\"\\([^\"]+\\)\"" nil t))
+                            (unless (string-prefix-p "<" (match-string 1))
+                              (setq model (match-string 1))))
+                          model))
+                      '(65536 1048576))))))
+
+    (defun my-claudemacs--codex-model (pid)
+      "Return \"MODEL EFFORT\" of the Codex process PID's latest turn, or nil.
+    Codex keeps its rollout file open, so lsof finds it from PID; the last
+    turn_context entry there names the model and reasoning effort."
+      (let* ((files (and pid
+                         (seq-filter (lambda (f) (string-match-p "/\\.codex/sessions/.*\\.jsonl\\'" f))
+                                     (mapcar (lambda (l) (substring l 1))
+                                             (seq-filter (lambda (l) (string-prefix-p "n" l))
+                                                         (ignore-errors
+                                                           (process-lines "lsof" "-p" (number-to-string pid) "-Fn")))))))
+             (rollout (car (sort files (lambda (a b)
+                                         (time-less-p (file-attribute-modification-time (file-attributes b))
+                                                      (file-attribute-modification-time (file-attributes a))))))))
+        (when rollout
+          (with-temp-buffer
+            (my-claudemacs--file-tail rollout 1048576)
+            (goto-char (point-max))
+            (when (search-backward "\"type\":\"turn_context\"" nil t)
+              (let ((eol (line-end-position))
+                    model effort)
+                (save-excursion
+                  (when (re-search-forward "\"model\":\"\\([^\"]+\\)\"" eol t)
+                    (setq model (match-string 1))))
+                (save-excursion
+                  (when (re-search-forward "\"effort\":\"\\([^\"]+\\)\"" eol t)
+                    (setq effort (match-string 1))))
+                (and model (if effort (concat model " " effort) model))))))))
+
+    (defun my-claudemacs--session-model (info)
+      "Return a short model name for claudemacs session INFO, or nil."
+      (let* ((buf (plist-get info :buffer))
+             (pid (and (boundp 'ghostel--pid) (buffer-local-value 'ghostel--pid buf))))
+        (ignore-errors
+          (pcase (plist-get info :tool-kind)
+            ('claude (when-let* ((m (my-claudemacs--claude-model
+                                     pid (plist-get info :authoritative-session-id))))
+                       (replace-regexp-in-string "\\`claude-" "" m)))
+            ('codex (my-claudemacs--codex-model pid))))))
+
     (defun my-claudemacs--session-label (info)
       "Return a completion label for claudemacs session INFO.
     The CLI name is left out, since each picker lists one family; a second
     session in the same folder is told apart by its instance number."
       (let* ((buf (plist-get info :buffer))
              (title (my-claudemacs--session-title buf))
-             (instance (plist-get info :instance)))
+             (instance (plist-get info :instance))
+             (model (my-claudemacs--session-model info)))
         (concat (string-pad (abbreviate-file-name (plist-get info :session-id)) 40)
+                (and model (concat "  [" model "]"))
                 (and title (concat "  " (truncate-string-to-width title 60 nil nil "…")))
                 (and instance (> instance 1) (format "  [#%d]" instance))
                 (and (get-buffer-window buf t) "  [visible]")
